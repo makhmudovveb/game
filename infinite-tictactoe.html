@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Бесконечные крестики-нолики</title>
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);
+--bg:#111827;--card:#262d3f;--cell:#282f42;--line:#3a4562;--x:#ff5d73;--o:#4aa8ff;--text:#f1f5f9;--btn:#3b4460}
+*,*:before,*:after{box-sizing:inherit}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--text);font-family:-apple-system,"SF Pro Rounded",system-ui,sans-serif}
+body{display:flex;flex-direction:column;align-items:center;padding:16px 20px 24px;min-height:100vh}
+h1{font-size:18px;margin:4px 0 20px;font-weight:700}
+.top{display:flex;gap:12px;align-items:center;width:100%;max-width:420px}
+.score{flex:0 0 84px;height:100px;border-radius:16px;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-weight:800;font-size:17px;border:2px solid;transition:.25s}
+.score.x{color:var(--x);border-color:var(--x)}.score.o{color:var(--o);border-color:var(--o)}
+.score svg{width:34px;height:34px}
+.score.off{opacity:.45;box-shadow:none}
+.score.x:not(.off){box-shadow:0 0 18px rgba(255,93,115,.4)}.score.o:not(.off){box-shadow:0 0 18px rgba(74,168,255,.4)}
+.status{flex:1;height:64px;border-radius:14px;background:var(--card);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;text-align:center;padding:0 6px}
+.board{margin-top:36px;width:100%;max-width:420px;aspect-ratio:1;padding:10px;border-radius:24px;background:#1b2234;border:2px solid var(--line);display:grid;grid-template:repeat(3,1fr)/repeat(3,1fr);gap:10px}
+.cell{border:1px solid var(--line);background:var(--cell);border-radius:18px;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.cell:active{transform:scale(.97)}
+.cell svg{width:58%;height:58%;animation:pop .2s ease-out;transition:opacity .3s}
+.cell.old svg{opacity:.3}
+.cell.win{background:#323b54;box-shadow:0 0 16px rgba(255,255,255,.25)}
+@keyframes pop{from{transform:scale(.3);opacity:0}to{transform:scale(1);opacity:1}}
+.hint{margin:18px 0 0;font-size:13px;color:#94a3b8;text-align:center;max-width:340px;line-height:1.4}
+.restart{margin-top:auto;width:100%;max-width:420px;height:56px;border:0;border-radius:18px;background:var(--btn);color:var(--text);font-size:18px;font-weight:800;cursor:pointer}
+.restart:active{opacity:.8}
+.spacer{flex:1;min-height:20px}
+.modes{display:flex;gap:8px;width:100%;max-width:420px;margin-bottom:16px}.mode{flex:1;height:44px;border:1px solid var(--line);border-radius:14px;background:var(--card);color:var(--text);font-size:15px;font-weight:700;cursor:pointer}.mode.on{background:var(--btn);border-color:#6b7aa6}
+</style>
+</head>
+<body>
+<h1>Бесконечный режим</h1>
+<div class="modes"><button class="mode on" id="mbot">Игрок и бот</button><button class="mode" id="mpvp">2 игрока</button></div>
+<div class="top">
+  <div class="score x" id="sx"></div>
+  <div class="status" id="status"></div>
+  <div class="score o" id="so"></div>
+</div>
+<div class="board" id="board"></div>
+<p class="hint">У каждого игрока может быть только 3 знака на поле. Четвёртый ход стирает самый старый — он бледнеет заранее.</p>
+<div class="spacer"></div>
+<button class="restart" id="restart">↻ Начать заново</button>
+
+<script>
+var X='<svg viewBox="0 0 100 100"><path d="M18 18L82 82M82 18L18 82" stroke="#ff5d73" stroke-width="16" stroke-linecap="round" fill="none"/></svg>';
+var O='<svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="33" stroke="#4aa8ff" stroke-width="14" fill="none"/></svg>';
+var LINES=[[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+var board,q,turn,over,score={X:0,O:0},starter='X',busy=false,mode='bot';
+var boardEl=document.getElementById('board'),statusEl=document.getElementById('status');
+var cells=[];
+function nameX(){return mode==='bot'?'Вы':'Игрок 1'}
+function nameO(){return mode==='bot'?'Бот':'Игрок 2'}
+function turnText(){return mode==='bot'?'Ваш ход':'Ход: '+(turn==='X'?'Игрок 1':'Игрок 2')}
+function winText(p){return mode==='bot'?(p==='X'?'Вы победили! 🎉':'Бот победил'):(p==='X'?'Игрок 1 победил! 🎉':'Игрок 2 победил! 🎉')}
+for(var i=0;i<9;i++){(function(i){var b=document.createElement('button');b.className='cell';b.setAttribute('aria-label','Клетка '+(i+1));b.onclick=function(){humanMove(i)};boardEl.appendChild(b);cells.push(b)})(i)}
+
+function winner(b){for(var k=0;k<LINES.length;k++){var l=LINES[k];if(b[l[0]]&&b[l[0]]===b[l[1]]&&b[l[1]]===b[l[2]])return l}return null}
+function place(b,qs,p,i){var nb=b.slice(),nq=qs[p].slice();if(nq.length>=3){nb[nq.shift()]=null}nb[i]=p;nq.push(i);return{b:nb,q:nq}}
+
+function render(){
+  for(var i=0;i<9;i++){var c=cells[i];c.innerHTML=board[i]==='X'?X:board[i]==='O'?O:'';c.className='cell'}
+  ['X','O'].forEach(function(p){if(q[p].length===3&&!over&&turn===p){}if(q[p].length===3&&!over)cells[q[p][0]].classList.add('old')});
+  var w=winner(board);if(w)w.forEach(function(i){cells[i].classList.add('win')});
+  document.getElementById('sx').innerHTML=X+'<span>'+nameX()+': '+score.X+'</span>';
+  document.getElementById('so').innerHTML=O+'<span>'+nameO()+': '+score.O+'</span>';
+  document.getElementById('sx').classList.toggle('off',turn!=='X'||over);
+  document.getElementById('so').classList.toggle('off',turn!=='O'||over);
+}
+function setStatus(t){statusEl.textContent=t}
+
+function reset(full){
+  board=Array(9).fill(null);q={X:[],O:[]};over=false;busy=false;
+  if(full){score={X:0,O:0};starter='X'}
+  turn=starter;render();
+  if(mode==='bot'&&turn==='O'){setStatus('Бот думает…');busy=true;setTimeout(botMove,600)}else setStatus(turnText())
+}
+function finish(){
+  var w=winner(board);
+  if(w){over=true;var p=board[w[0]];score[p]++;render();setStatus(winText(p));
+    starter=starter==='X'?'O':'X';busy=true;setTimeout(function(){reset(false)},1800);return true}
+  return false
+}
+function humanMove(i){
+  if(busy||over||board[i]||(mode==='bot'&&turn!=='X'))return;
+  var p=turn,r=place(board,q,p,i);board=r.b;q[p]=r.q;turn=p==='X'?'O':'X';render();
+  if(finish())return;
+  if(mode==='bot'){setStatus('Бот думает…');busy=true;setTimeout(botMove,550)}else setStatus(turnText());
+}
+function botMove(){if(mode!=='bot'||turn!=='O')return;
+  var empty=[];for(var i=0;i<9;i++)if(!board[i])empty.push(i);
+  var pick=null,i2;
+  for(var a=0;a<empty.length&&pick===null;a++){var r=place(board,q,'O',empty[a]);if(winner(r.b))pick=empty[a]}
+  for(var a2=0;a2<empty.length&&pick===null;a2++){var r2=place(board,q,'X',empty[a2]);if(winner(r2.b))pick=empty[a2]}
+  if(pick===null){
+    // avoid moves that let the human win right after
+    var safe=empty.filter(function(m){
+      var r=place(board,q,'O',m),qq={X:q.X,O:r.q};
+      for(var k=0;k<9;k++)if(!r.b[k]){var h=place(r.b,qq,'X',k);if(winner(h.b))return false}
+      return true});
+    var pool=safe.length?safe:empty;
+    pick=pool.indexOf(4)>-1&&Math.random()<.8?4:pool[Math.floor(Math.random()*pool.length)];
+  }
+  var res=place(board,q,'O',pick);board=res.b;q.O=res.q;turn='X';busy=false;render();
+  if(finish())return;
+  setStatus(turnText());
+}
+document.getElementById('restart').onclick=function(){reset(true)};
+function setMode(m){mode=m;document.getElementById('mbot').classList.toggle('on',m==='bot');document.getElementById('mpvp').classList.toggle('on',m==='pvp');reset(true)}
+document.getElementById('mbot').onclick=function(){setMode('bot')};
+document.getElementById('mpvp').onclick=function(){setMode('pvp')};
+reset(true);
+</script>
+</body>
+</html>
